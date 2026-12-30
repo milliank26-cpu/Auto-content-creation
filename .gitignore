@@ -1,10 +1,5 @@
 __pycache__/
 *.py[cod]
-.venv/
-venv/
+downloaded/
 .env
-.env.*
-.pytest_cache/
-.coverage
-dist/
-build/
+.smartnote_dropbox_token

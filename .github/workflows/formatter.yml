@@ -1,9 +1,7 @@
-name: SmartNote Formatter
+name: SmartNote Topic 1 Download Pilot
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/30 * * * *"
 
 permissions:
   contents: read
@@ -13,9 +11,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  inventory:
+  download-topic-1:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -28,15 +26,20 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Check Dropbox inventory
+      - name: Download original Topic 1 PDF from Dropbox
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
           DROPBOX_SOURCE_FOLDER: /Physics/UNIFIED PHYSICS
-        run: |
-          if [ -z "$DROPBOX_APP_KEY" ] || [ -z "$DROPBOX_APP_SECRET" ] || [ -z "$DROPBOX_REFRESH_TOKEN" ]; then
-            echo "::notice::Dropbox secrets are not configured yet. Add them in repository Settings > Secrets and variables > Actions."
-            exit 0
-          fi
-          python formatter.py
+          TOPIC_NUMBER: "1"
+          OUTPUT_DIR: downloaded
+        run: python formatter.py
+
+      - name: Upload original Topic 1 PDF as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: topic1-source-pdf
+          path: downloaded/*.pdf
+          if-no-files-found: error
+          retention-days: 7
