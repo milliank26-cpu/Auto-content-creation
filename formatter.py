@@ -1,216 +1,241 @@
-"""SmartNote Batch Formatter V2.0 — safe source audit.
+#!/usr/bin/env python3
+"""Build the SmartNote Physics book from Dropbox PDFs.
 
-This first production stage downloads 33 topical PDFs and four AO PDFs
-without modifying Dropbox originals, then audits their page/layout structure.
-It deliberately does not reflow or rewrite PDF content until the audit has
-identified layouts that need special handling.
+The output is capped at TARGET_PAGES. Source pages are placed 2-up or 3-up
+on A3 landscape pages using vector PDF placement, preserving searchable text,
+equations, and diagrams as far as the source PDFs permit.
 """
 from __future__ import annotations
 
-import csv
-import json
 import os
 import re
 import sys
+import json
+import math
 from pathlib import Path
 from collections import Counter
 
+import dropbox
 import fitz
-from dropbox import Dropbox
-from dropbox.exceptions import ApiError, AuthError, DropboxException
 
+ROOT = Path("output")
+DOWNLOADS = ROOT / "downloaded"
+TARGET_PAGES = int(os.getenv("TARGET_PAGES", "320"))
 TOPIC_FOLDER = os.getenv("DROPBOX_TOPIC_FOLDER", "/Physics/UNIFIED PHYSICS")
 AO_FOLDER = os.getenv("DROPBOX_AO_FOLDER", "/Physics/STANDARD SCENARIOS")
-OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "output"))
-TARGET_PAGES = int(os.getenv("TARGET_PAGES", "320"))
-EXPECTED_TOPICS = 33
-EXPECTED_AO_FILES = 4
+OUTPUT_NAME = os.getenv("OUTPUT_NAME", "SmartNote_Uganda_Physics_Complete_Book.pdf")
 
-ITEM_RE = re.compile(r"(?im)^\s*(?:ITEM|SCENARIO)\s*\.?\s*(\d{1,4})\s*[:.)-]?\s*$")
-AO_NAMES = ("AO1 SCENARIOS.PDF", "AO2 SCENARIOS.PDF",
-            "AO3 SCENARIOS.PDF", "AO4 SCENARIOS.PDF")
+# A3 landscape provides room for two source pages at near-original size.
+OUT_W, OUT_H = 1190.55, 841.89
+FOOTER_H = 22.0
+CONTENT_H = OUT_H - FOOTER_H
 
+def log(msg):
+    print(msg, flush=True)
 
-def list_all(dbx: Dropbox, folder: str):
-    result = dbx.files_list_folder(folder)
-    entries = list(result.entries)
+def get_dropbox():
+    required = ["DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN"]
+    missing = [k for k in required if not os.getenv(k)]
+    if missing:
+        raise RuntimeError("Missing GitHub Actions secrets: " + ", ".join(missing))
+    return dropbox.Dropbox(
+        oauth2_refresh_token=os.environ["DROPBOX_REFRESH_TOKEN"],
+        app_key=os.environ["DROPBOX_APP_KEY"],
+        app_secret=os.environ["DROPBOX_APP_SECRET"],
+        timeout=180,
+    )
+
+def list_pdfs(dbx, folder):
+    entries = []
+    result = dbx.files_list_folder(folder, recursive=False)
+    entries.extend(result.entries)
     while result.has_more:
         result = dbx.files_list_folder_continue(result.cursor)
         entries.extend(result.entries)
-    return [e for e in entries if getattr(e, "name", "").lower().endswith(".pdf")]
+    files = [e for e in entries if isinstance(e, dropbox.files.FileMetadata)
+             and e.name.lower().endswith(".pdf")]
+    return sorted(files, key=lambda x: x.name.lower())
 
+def topic_key(meta):
+    m = re.match(r"\s*(\d+)", meta.name)
+    return (int(m.group(1)) if m else 9999, meta.name.lower())
 
-def download_file(dbx: Dropbox, entry, destination: Path):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    _, response = dbx.files_download(entry.path_lower)
-    with destination.open("wb") as f:
-        f.write(response.content)
-    if destination.stat().st_size != entry.size:
+def ao_key(meta):
+    m = re.search(r"\bAO\s*([1-4])\b", meta.name, re.I)
+    return (int(m.group(1)) if m else 99, meta.name.lower())
+
+def download_pdf(dbx, meta, group):
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", meta.name)
+    dest = DOWNLOADS / group / safe
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _, response = dbx.files_download(meta.path_lower)
+    data = response.content
+    if len(data) != meta.size:
+        raise RuntimeError(f"Size verification failed for {meta.name}: {len(data)} != {meta.size}")
+    dest.write_bytes(data)
+    # Open once now so corrupt/encrypted PDFs fail with a useful filename.
+    doc = fitz.open(dest)
+    if doc.needs_pass:
+        raise RuntimeError(f"Password-protected PDF cannot be processed: {meta.name}")
+    pages = len(doc)
+    doc.close()
+    log(f"Downloaded {meta.name} ({pages} pages)")
+    return dest
+
+def make_source_sequence(topic_files, ao_files, dbx):
+    sources = []
+    for idx, meta in enumerate(sorted(topic_files, key=topic_key), 1):
+        path = download_pdf(dbx, meta, "topics")
+        sources.append({"path": str(path), "title": meta.name, "kind": "TOPIC", "order": idx})
+    for idx, meta in enumerate(sorted(ao_files, key=ao_key), 1):
+        path = download_pdf(dbx, meta, "ao")
+        sources.append({"path": str(path), "title": meta.name, "kind": "AO", "order": idx})
+    return sources
+
+def collect_pages(sources):
+    pages = []
+    bookmarks = []
+    page_cursor = 0
+    for src in sources:
+        doc = fitz.open(src["path"])
+        bookmarks.append((src["title"], page_cursor + 1))
+        for i in range(len(doc)):
+            pages.append((src["path"], i))
+        page_cursor += len(doc)
+        doc.close()
+    return pages, bookmarks
+
+def page_groups(total, target):
+    """Make exactly target groups where possible, using 2- and 3-up pages.
+    Triple groups are spread through the book rather than concentrated at front.
+    """
+    if total <= 0:
+        raise RuntimeError("No source pages were found.")
+    if total <= target:
+        sizes = [1] * total
+        return sizes
+    if total > 3 * target:
         raise RuntimeError(
-            f"Size mismatch for {entry.name}: Dropbox={entry.size}, "
-            f"downloaded={destination.stat().st_size}"
+            f"{total} source pages cannot fit within {target} output pages "
+            "even at three source pages per page. No content was discarded."
         )
+    if total < 2 * target:
+        # Use a mix of 1-up and 2-up to stay under the cap and preserve legibility.
+        doubles = total - target
+        singles = target - doubles
+        sizes = []
+        acc = 0
+        for _ in range(target):
+            acc += doubles
+            if acc >= target:
+                sizes.append(2); acc -= target
+            else:
+                sizes.append(1)
+        return sizes
+    triples = total - 2 * target
+    doubles = target - triples
+    sizes = []
+    acc = 0
+    for _ in range(target):
+        acc += triples
+        if acc >= target:
+            sizes.append(3); acc -= target
+        else:
+            sizes.append(2)
+    assert sum(sizes) == total and len(sizes) == target
+    return sizes
 
+def place_source_page(out_page, src_doc, src_index, rect):
+    # show_pdf_page retains vector text and drawings (unlike raster screenshots).
+    source_page = src_doc[src_index]
+    box = fitz.Rect(rect)
+    out_page.show_pdf_page(box, src_doc, src_index, keep_proportion=True, overlay=True)
 
-def inspect_pdf(path: Path, group: str, order: int):
-    doc = fitz.open(path)
-    text_parts = []
-    page_text_lengths = []
-    image_count = 0
-    drawing_count = 0
-    font_sizes = []
-    for page in doc:
-        text = page.get_text("text") or ""
-        text_parts.append(text)
-        page_text_lengths.append(len(text.strip()))
-        image_count += len(page.get_images(full=True))
-        drawing_count += len(page.get_drawings())
-        raw = page.get_text("dict")
-        for block in raw.get("blocks", []):
-            for line in block.get("lines", []):
-                for span in line.get("spans", []):
-                    size = span.get("size")
-                    if size and span.get("text", "").strip():
-                        font_sizes.append(round(float(size), 2))
-    full_text = "\n".join(text_parts)
-    headings = list(ITEM_RE.finditer(full_text))
-    candidates = []
-    for i, match in enumerate(headings):
-        end = headings[i + 1].start() if i + 1 < len(headings) else len(full_text)
-        body = full_text[match.end():end]
-        meaningful = re.sub(r"(?i)\b(task|tasks|item|scenario)\b", "", body)
-        meaningful = re.sub(r"[\W_]+", "", meaningful, flags=re.UNICODE)
-        if len(meaningful) < 20:
-            candidates.append(int(match.group(1)))
-    sizes = sorted(font_sizes)
-    median_font = sizes[len(sizes)//2] if sizes else None
-    return {
-        "group": group,
-        "order": order,
-        "filename": path.name,
-        "bytes": path.stat().st_size,
-        "pages": len(doc),
-        "text_characters": len(full_text),
-        "item_headings_detected": len(headings),
-        "possible_empty_item_numbers": candidates,
-        "possible_empty_item_count": len(candidates),
-        "pages_with_very_little_text": sum(n < 40 for n in page_text_lengths),
-        "embedded_image_instances": image_count,
-        "vector_drawing_objects": drawing_count,
-        "median_text_font_pt": median_font,
+def build_book(pages, bookmarks, output_path, target):
+    groups = page_groups(len(pages), target)
+    out = fitz.open()
+    cache = {}
+    source_starts = []
+    cursor = 0
+    for out_idx, count in enumerate(groups):
+        page = out.new_page(width=OUT_W, height=OUT_H)
+        col_w = OUT_W / count
+        for col in range(count):
+            path, src_index = pages[cursor]
+            if path not in cache:
+                cache[path] = fitz.open(path)
+            rect = fitz.Rect(col * col_w + 5, 5, (col + 1) * col_w - 5, CONTENT_H - 4)
+            place_source_page(page, cache[path], src_index, rect)
+            cursor += 1
+        # unobtrusive pagination in the footer
+        page.insert_text(
+            fitz.Point(OUT_W / 2 - 16, OUT_H - 7),
+            f"{out_idx + 1} / {len(groups)}",
+            fontsize=8,
+            fontname="helv",
+            color=(0.25, 0.25, 0.25),
+        )
+    toc = []
+    output_page = 1
+    source_cursor = 0
+    for title, source_page_number in bookmarks:
+        # Find the output page containing the first source page of this section.
+        while output_page <= len(groups) and source_cursor + groups[output_page - 1] < source_page_number:
+            source_cursor += groups[output_page - 1]
+            output_page += 1
+        toc.append([1, title, min(output_page, len(groups))])
+    out.set_toc(toc)
+    out.set_metadata({
+        "title": "SmartNote Uganda - Complete Physics Scenarios",
+        "author": "SmartNote Uganda",
+        "subject": "Physics topical and standard scenarios",
+        "keywords": "Uganda, Physics, topical scenarios, AO1, AO2, AO3, AO4",
+        "creator": "SmartNote Batch Formatter",
+    })
+    out.save(output_path, garbage=4, deflate=True, clean=True)
+    out.close()
+    for doc in cache.values():
+        doc.close()
+    return groups
+
+def main():
+    if TARGET_PAGES < 1:
+        raise RuntimeError("TARGET_PAGES must be a positive integer.")
+    ROOT.mkdir(exist_ok=True)
+    DOWNLOADS.mkdir(exist_ok=True)
+    dbx = get_dropbox()
+    topics = list_pdfs(dbx, TOPIC_FOLDER)
+    aos = list_pdfs(dbx, AO_FOLDER)
+    if len(topics) != 33 or len(aos) != 4:
+        raise RuntimeError(
+            f"Expected 33 topic PDFs and 4 AO PDFs; found {len(topics)} topics "
+            f"and {len(aos)} AO PDFs. Check the Dropbox folders; no book was produced."
+        )
+    log("Downloading all 37 source PDFs...")
+    sources = make_source_sequence(topics, aos, dbx)
+    pages, bookmarks = collect_pages(sources)
+    groups = page_groups(len(pages), TARGET_PAGES)
+    out_path = ROOT / OUTPUT_NAME
+    log(f"Combining {len(pages)} source pages into {len(groups)} A3 landscape pages...")
+    build_book(pages, bookmarks, out_path, TARGET_PAGES)
+    report = {
+        "source_files": len(sources),
+        "topic_files": len(topics),
+        "ao_files": len(aos),
+        "source_pages": len(pages),
+        "output_pages": len(groups),
+        "maximum_pages": TARGET_PAGES,
+        "layout": "A3 landscape; 2-up/3-up vector PDF placement",
+        "group_sizes": dict(Counter(groups)),
+        "output_file": OUTPUT_NAME,
     }
-
-
-def main() -> int:
-    key = os.getenv("DROPBOX_APP_KEY")
-    secret = os.getenv("DROPBOX_APP_SECRET")
-    token = os.getenv("DROPBOX_REFRESH_TOKEN")
-    if not all((key, secret, token)):
-        print("Missing Dropbox GitHub Actions secrets.")
-        return 2
-    if not 1 <= TARGET_PAGES <= 1000:
-        print("TARGET_PAGES must be between 1 and 1000.")
-        return 2
-
-    try:
-        dbx = Dropbox(oauth2_refresh_token=token, app_key=key,
-                      app_secret=secret, timeout=120)
-        topic_entries = list_all(dbx, TOPIC_FOLDER)
-        ao_entries = list_all(dbx, AO_FOLDER)
-        topic_entries.sort(key=lambda e: e.name.lower())
-        ao_by_name = {e.name.upper(): e for e in ao_entries}
-        missing_ao = [n for n in AO_NAMES if n not in ao_by_name]
-        if len(topic_entries) != EXPECTED_TOPICS or missing_ao:
-            raise RuntimeError(
-                f"Source inventory mismatch: topics={len(topic_entries)} "
-                f"(expected 33); missing AO files={missing_ao}"
-            )
-
-        topic_dir = OUTPUT_DIR / "downloaded" / "topics"
-        ao_dir = OUTPUT_DIR / "downloaded" / "standard_scenarios"
-        records = []
-        total_bytes = 0
-
-        # Sort topic filenames by leading topic number, not alphabetically.
-        def topic_number(e):
-            m = re.match(r"\s*(\d+)\s*[-_.]", e.name)
-            return int(m.group(1)) if m else 9999
-        topic_entries.sort(key=topic_number)
-
-        for entry in topic_entries:
-            number = topic_number(entry)
-            if not 1 <= number <= 33:
-                raise RuntimeError(f"Unrecognised topic filename: {entry.name}")
-            dest = topic_dir / entry.name
-            download_file(dbx, entry, dest)
-            total_bytes += dest.stat().st_size
-            records.append(inspect_pdf(dest, "TOPIC", number))
-            print(f"Audited Topic {number:02d}: {entry.name}")
-
-        for index, name in enumerate(AO_NAMES, start=1):
-            entry = ao_by_name[name]
-            dest = ao_dir / entry.name
-            download_file(dbx, entry, dest)
-            total_bytes += dest.stat().st_size
-            records.append(inspect_pdf(dest, "STANDARD_AO", index))
-            print(f"Audited AO{index}: {entry.name}")
-
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        report = {
-            "project": "SmartNote Batch Formatter V2.0",
-            "operation": "safe_source_audit",
-            "target_pages_requested": TARGET_PAGES,
-            "source_files_expected": 37,
-            "source_files_audited": len(records),
-            "topical_pdf_count": 33,
-            "standard_ao_pdf_count": 4,
-            "total_downloaded_bytes": total_bytes,
-            "records": records,
-            "important_note": (
-                "This audit does not alter or reflow source PDFs. "
-                "Possible empty-item detections are review candidates, not "
-                "automatic deletion instructions."
-            ),
-        }
-        (OUTPUT_DIR / "audit.json").write_text(
-            json.dumps(report, indent=2), encoding="utf-8"
-        )
-        with (OUTPUT_DIR / "audit.csv").open("w", newline="", encoding="utf-8") as f:
-            fields = [k for k in records[0].keys()]
-            writer = csv.DictWriter(f, fieldnames=fields)
-            writer.writeheader()
-            for row in records:
-                row = dict(row)
-                row["possible_empty_item_numbers"] = ",".join(
-                    map(str, row["possible_empty_item_numbers"])
-                )
-                writer.writerow(row)
-
-        total_pages = sum(r["pages"] for r in records)
-        total_items = sum(r["item_headings_detected"] for r in records)
-        possible_empty = sum(r["possible_empty_item_count"] for r in records)
-        print("\nSOURCE AUDIT COMPLETE")
-        print(f"Files audited: {len(records)}")
-        print(f"Original combined page count: {total_pages}")
-        print(f"Detected item/scenario headings: {total_items}")
-        print(f"Possible empty headings to review: {possible_empty}")
-        print(f"Requested final target: {TARGET_PAGES} pages")
-        print("Original Dropbox files were not changed.")
-        return 0
-
-    except AuthError:
-        print("Dropbox authentication failed. Check existing GitHub secrets and scopes.")
-        return 3
-    except ApiError as exc:
-        print(f"Dropbox API error: {exc}")
-        return 4
-    except DropboxException as exc:
-        print(f"Dropbox connection error: {exc}")
-        return 5
-    except Exception as exc:
-        print(f"Audit failed: {type(exc).__name__}: {exc}")
-        return 6
-
+    (ROOT / "production_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    log(json.dumps(report, indent=2))
+    log(f"SUCCESS: {out_path}")
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        main()
+    except Exception as exc:
+        log(f"ERROR: {exc}")
+        sys.exit(1)

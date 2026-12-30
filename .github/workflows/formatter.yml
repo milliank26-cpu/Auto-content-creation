@@ -1,25 +1,30 @@
-name: SmartNote Batch Formatter V2 - Source Audit
+name: SmartNote Physics Book Formatter
 
 on:
   workflow_dispatch:
     inputs:
       target_pages:
-        description: "Target page count for the complete book"
+        description: "Maximum number of pages in the final book"
         required: true
         default: "320"
+        type: string
+      output_name:
+        description: "Final PDF filename"
+        required: true
+        default: "SmartNote_Uganda_Physics_Complete_Book.pdf"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: smartnote-batch-formatter-v2
+  group: smartnote-physics-production
   cancel-in-progress: false
 
 jobs:
-  source-audit:
+  format:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -30,25 +35,27 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
-      - name: Download and audit all 37 source PDFs
+      - name: Build complete Physics book
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
-          DROPBOX_TOPIC_FOLDER: /Physics/UNIFIED PHYSICS
-          DROPBOX_AO_FOLDER: /Physics/STANDARD SCENARIOS
-          OUTPUT_DIR: output
+          DROPBOX_TOPIC_FOLDER: "/Physics/UNIFIED PHYSICS"
+          DROPBOX_AO_FOLDER: "/Physics/STANDARD SCENARIOS"
           TARGET_PAGES: ${{ inputs.target_pages }}
+          OUTPUT_NAME: ${{ inputs.output_name }}
         run: python formatter.py
 
-      - name: Upload source audit report
+      - name: Upload finished book
         uses: actions/upload-artifact@v4
         with:
-          name: smartnote-v2-source-audit
+          name: smartnote-physics-final-book
           path: |
-            output/audit.json
-            output/audit.csv
+            output/*.pdf
+            output/production_report.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30

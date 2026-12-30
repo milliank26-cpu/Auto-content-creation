@@ -1,5 +1,3 @@
-__pycache__/
-*.py[cod]
-.venv/
 output/
-downloaded/
+__pycache__/
+*.pyc

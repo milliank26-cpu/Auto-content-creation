@@ -1,39 +1,19 @@
-# SmartNote Batch Formatter V2.0
+# SmartNote Physics Book Formatter
 
-## What this package does now
-This is the first safe production stage: it downloads and audits all 33
-topical PDFs and the four standard-scenario AO PDFs from Dropbox.
-
-It reports:
-- PDF page counts and file sizes
-- Extractable text volume
-- Detected ITEM/SCENARIO headings
-- Possible empty-heading candidates for manual review
-- Pages with very little text
-- Embedded image and vector-drawing counts
-- Median detected text font size
-
-## Safety
-- Source Dropbox PDFs are read only.
-- No source file is renamed, moved, deleted, or overwritten.
-- No scenario is deleted automatically.
-- This stage does not yet reflow PDFs or claim to achieve 320 pages.
-  Reflow rules will be designed after reviewing the audit because PDF
-  layouts, equations, and diagrams must be preserved.
-
-## Install
-Copy the files in this ZIP into the existing repository folder, replacing
-the matching files. Keep the existing `.git` folder and GitHub secrets.
-
-Then in Termux:
-```bash
-git add .
-git commit -m "Add SmartNote Batch Formatter V2 source audit"
-git push origin main
-```
+This workflow downloads the 33 topical Physics PDFs and four standard-scenario AO PDFs from the configured Dropbox folders, preserves their source order, and produces one combined PDF.
 
 ## Run
-GitHub repository -> Actions -> SmartNote Batch Formatter V2 - Source Audit
--> Run workflow. Leave target_pages at 320.
+1. Open **Actions** in GitHub.
+2. Choose **SmartNote Physics Book Formatter**.
+3. Select **Run workflow** on `main`.
+4. Set `target_pages` to `320`.
+5. Keep the default output filename and run.
+6. Download the `smartnote-physics-final-book` artifact from the completed run.
 
-Download the `smartnote-v2-source-audit` artifact after the run succeeds.
+## Layout method
+The formatter places two or three original PDF pages onto each A3 landscape page. It uses vector PDF placement rather than screenshots, so selectable text, equations, and diagrams are retained as PDF objects wherever possible. It does not delete scenario content or renumber source items.
+
+For the audited 713-page source set and a 320-page cap, the layout uses 247 two-up pages and 73 three-up pages. Three-up pages are distributed through the book. The output includes bookmarks for each source topic and AO section.
+
+## Safety
+The workflow reads the source PDFs from Dropbox and does not overwrite or move them. If a source count or page-cap constraint cannot be met, it stops rather than dropping source pages.
