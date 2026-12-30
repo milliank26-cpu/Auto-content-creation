@@ -1,5 +1,5 @@
 __pycache__/
 *.py[cod]
+.venv/
+output/
 downloaded/
-.env
-.smartnote_dropbox_token

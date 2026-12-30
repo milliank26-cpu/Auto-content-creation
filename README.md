@@ -1,15 +1,39 @@
-# SmartNote Formatter V1.1 — Topic 1 Download Pilot
+# SmartNote Batch Formatter V2.0
 
-This pilot downloads the original Topic 1 PDF from `/Physics/UNIFIED PHYSICS` in Dropbox and uploads it as a GitHub Actions artifact named `topic1-source-pdf`.
+## What this package does now
+This is the first safe production stage: it downloads and audits all 33
+topical PDFs and the four standard-scenario AO PDFs from Dropbox.
 
-It does not edit, rename, move, delete, or upload anything to Dropbox. The downloaded file exists only in the GitHub Actions runner and artifact for seven days.
+It reports:
+- PDF page counts and file sizes
+- Extractable text volume
+- Detected ITEM/SCENARIO headings
+- Possible empty-heading candidates for manual review
+- Pages with very little text
+- Embedded image and vector-drawing counts
+- Median detected text font size
+
+## Safety
+- Source Dropbox PDFs are read only.
+- No source file is renamed, moved, deleted, or overwritten.
+- No scenario is deleted automatically.
+- This stage does not yet reflow PDFs or claim to achieve 320 pages.
+  Reflow rules will be designed after reviewing the audit because PDF
+  layouts, equations, and diagrams must be preserved.
+
+## Install
+Copy the files in this ZIP into the existing repository folder, replacing
+the matching files. Keep the existing `.git` folder and GitHub secrets.
+
+Then in Termux:
+```bash
+git add .
+git commit -m "Add SmartNote Batch Formatter V2 source audit"
+git push origin main
+```
 
 ## Run
-1. Open the repository on GitHub.
-2. Select Actions.
-3. Select `SmartNote Topic 1 Download Pilot`.
-4. Select `Run workflow`.
-5. Wait for the run to complete successfully.
-6. Download the `topic1-source-pdf` artifact from the run summary.
+GitHub repository -> Actions -> SmartNote Batch Formatter V2 - Source Audit
+-> Run workflow. Leave target_pages at 320.
 
-Required repository Actions secrets: `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, and `DROPBOX_REFRESH_TOKEN`.
+Download the `smartnote-v2-source-audit` artifact after the run succeeds.

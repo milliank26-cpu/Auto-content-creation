@@ -1,19 +1,25 @@
-name: SmartNote Topic 1 Download Pilot
+name: SmartNote Batch Formatter V2 - Source Audit
 
 on:
   workflow_dispatch:
+    inputs:
+      target_pages:
+        description: "Target page count for the complete book"
+        required: true
+        default: "320"
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: smartnote-formatter
+  group: smartnote-batch-formatter-v2
   cancel-in-progress: false
 
 jobs:
-  download-topic-1:
+  source-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -26,20 +32,23 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Download original Topic 1 PDF from Dropbox
+      - name: Download and audit all 37 source PDFs
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
-          DROPBOX_SOURCE_FOLDER: /Physics/UNIFIED PHYSICS
-          TOPIC_NUMBER: "1"
-          OUTPUT_DIR: downloaded
+          DROPBOX_TOPIC_FOLDER: /Physics/UNIFIED PHYSICS
+          DROPBOX_AO_FOLDER: /Physics/STANDARD SCENARIOS
+          OUTPUT_DIR: output
+          TARGET_PAGES: ${{ inputs.target_pages }}
         run: python formatter.py
 
-      - name: Upload original Topic 1 PDF as an artifact
+      - name: Upload source audit report
         uses: actions/upload-artifact@v4
         with:
-          name: topic1-source-pdf
-          path: downloaded/*
+          name: smartnote-v2-source-audit
+          path: |
+            output/audit.json
+            output/audit.csv
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
