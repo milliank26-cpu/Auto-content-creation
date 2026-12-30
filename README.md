@@ -1,22 +1,17 @@
-# SmartNote A4 Portrait Physics Formatter
+# SmartNote A4 Compact Reflow Formatter
 
-This workflow downloads the 33 topic PDFs and 4 AO scenario PDFs from Dropbox and produces one A4 portrait PDF.
+Downloads the original 33 Physics topic PDFs and 4 AO scenario PDFs from Dropbox.
+
+- Output canvas is A4 portrait only.
+- Text-only pages are reconstructed into compact paragraphs.
+- Pages containing embedded images or vector drawings are preserved as full-page images to protect diagrams.
+- No source page is intentionally omitted.
+- If the result exceeds the requested maximum, the workflow fails rather than deleting content or forcing tiny multi-page layouts.
 
 ## Run
+GitHub → Actions → SmartNote A4 Compact Reflow Formatter → Run workflow → set `max_pages` to `320` → Run.
 
-1. Push this project to GitHub.
-2. Open **Actions**.
-3. Select **SmartNote A4 Portrait Physics Formatter**.
-4. Select **Run workflow**.
-5. Set `target_pages` to `320`.
-6. Keep the default output filename and run.
+Artifact: `smartnote-a4-compact-reflow-output`.
 
-The output artifact is `smartnote-physics-a4-portrait-final`.
-
-## Important production limitation
-
-The workflow keeps the final PDF page canvas at **A4 portrait** and keeps every source page upright. It does not switch to landscape or change the output paper size.
-
-To reach 320 pages from the current 713 source pages, the workflow places two or three original pages onto each A4 portrait output page. The source pages are therefore reduced. The workflow does **not** reflow text, remove empty headings, or rewrite content. Review the PDF at actual print size before approving it for students.
-
-A true single-column A4 reflow that preserves all content and reaches 320 pages requires reconstructing and typesetting the source material; this simple PDF formatter does not claim to do that.
+## Quality warning
+This is a conservative automated reconstruction, not guaranteed print-ready typesetting. Text extraction may alter mathematical notation, tables, reading order and typography. Pages containing diagrams are not text-reflowed. Review the PDF and report before printing.
