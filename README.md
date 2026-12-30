@@ -1,17 +1,9 @@
 # SmartNote A4 Compact Reflow Formatter
 
-Downloads the original 33 Physics topic PDFs and 4 AO scenario PDFs from Dropbox.
+This version fixes visual-page detection. Small vector marks such as rules and boxes no longer force a whole page to be preserved as an image. Embedded images and substantial vector artwork are preserved.
 
-- Output canvas is A4 portrait only.
-- Text-only pages are reconstructed into compact paragraphs.
-- Pages containing embedded images or vector drawings are preserved as full-page images to protect diagrams.
-- No source page is intentionally omitted.
-- If the result exceeds the requested maximum, the workflow fails rather than deleting content or forcing tiny multi-page layouts.
+Output remains A4 portrait. Text-only pages are reconstructed into compact paragraphs. The workflow never intentionally deletes source pages and fails if the result exceeds the configured maximum.
 
-## Run
-GitHub → Actions → SmartNote A4 Compact Reflow Formatter → Run workflow → set `max_pages` to `320` → Run.
+Run from GitHub Actions: **SmartNote A4 Compact Reflow Formatter**, set `max_pages` to `320`, then download `smartnote-a4-compact-reflow-output`.
 
-Artifact: `smartnote-a4-compact-reflow-output`.
-
-## Quality warning
-This is a conservative automated reconstruction, not guaranteed print-ready typesetting. Text extraction may alter mathematical notation, tables, reading order and typography. Pages containing diagrams are not text-reflowed. Review the PDF and report before printing.
+PDF text extraction can alter equations, tables and reading order. Inspect the output and production report before printing. The 320-page target is not guaranteed.
