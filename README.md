@@ -1,19 +1,22 @@
-# SmartNote Physics Book Formatter
+# SmartNote A4 Portrait Physics Formatter
 
-This workflow downloads the 33 topical Physics PDFs and four standard-scenario AO PDFs from the configured Dropbox folders, preserves their source order, and produces one combined PDF.
+This workflow downloads the 33 topic PDFs and 4 AO scenario PDFs from Dropbox and produces one A4 portrait PDF.
 
 ## Run
-1. Open **Actions** in GitHub.
-2. Choose **SmartNote Physics Book Formatter**.
-3. Select **Run workflow** on `main`.
-4. Set `target_pages` to `320`.
-5. Keep the default output filename and run.
-6. Download the `smartnote-physics-final-book` artifact from the completed run.
 
-## Layout method
-The formatter places two or three original PDF pages onto each A3 landscape page. It uses vector PDF placement rather than screenshots, so selectable text, equations, and diagrams are retained as PDF objects wherever possible. It does not delete scenario content or renumber source items.
+1. Push this project to GitHub.
+2. Open **Actions**.
+3. Select **SmartNote A4 Portrait Physics Formatter**.
+4. Select **Run workflow**.
+5. Set `target_pages` to `320`.
+6. Keep the default output filename and run.
 
-For the audited 713-page source set and a 320-page cap, the layout uses 247 two-up pages and 73 three-up pages. Three-up pages are distributed through the book. The output includes bookmarks for each source topic and AO section.
+The output artifact is `smartnote-physics-a4-portrait-final`.
 
-## Safety
-The workflow reads the source PDFs from Dropbox and does not overwrite or move them. If a source count or page-cap constraint cannot be met, it stops rather than dropping source pages.
+## Important production limitation
+
+The workflow keeps the final PDF page canvas at **A4 portrait** and keeps every source page upright. It does not switch to landscape or change the output paper size.
+
+To reach 320 pages from the current 713 source pages, the workflow places two or three original pages onto each A4 portrait output page. The source pages are therefore reduced. The workflow does **not** reflow text, remove empty headings, or rewrite content. Review the PDF at actual print size before approving it for students.
+
+A true single-column A4 reflow that preserves all content and reaches 320 pages requires reconstructing and typesetting the source material; this simple PDF formatter does not claim to do that.

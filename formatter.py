@@ -1,241 +1,232 @@
 #!/usr/bin/env python3
-"""Build the SmartNote Physics book from Dropbox PDFs.
+"""Build a portrait A4 composite Physics book from the 37 Dropbox source PDFs.
 
-The output is capped at TARGET_PAGES. Source pages are placed 2-up or 3-up
-on A3 landscape pages using vector PDF placement, preserving searchable text,
-equations, and diagrams as far as the source PDFs permit.
+Important: the 320-page target is achieved by placing 2 or 3 original PDF pages
+onto each A4 portrait output page. Source pages remain portrait and vector-based,
+but are reduced. This script does not reflow text or delete content.
 """
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import re
 import sys
-import json
-import math
 from pathlib import Path
-from collections import Counter
 
 import dropbox
 import fitz
 
-ROOT = Path("output")
-DOWNLOADS = ROOT / "downloaded"
-TARGET_PAGES = int(os.getenv("TARGET_PAGES", "320"))
-TOPIC_FOLDER = os.getenv("DROPBOX_TOPIC_FOLDER", "/Physics/UNIFIED PHYSICS")
-AO_FOLDER = os.getenv("DROPBOX_AO_FOLDER", "/Physics/STANDARD SCENARIOS")
-OUTPUT_NAME = os.getenv("OUTPUT_NAME", "SmartNote_Uganda_Physics_Complete_Book.pdf")
+TOPIC_FOLDER = "/Physics/UNIFIED PHYSICS"
+AO_FOLDER = "/Physics/STANDARD SCENARIOS"
+EXPECTED_TOPICS = 33
+EXPECTED_AO = 4
+A4_W, A4_H = 595.2756, 841.8898  # points; A4 portrait
 
-# A3 landscape provides room for two source pages at near-original size.
-OUT_W, OUT_H = 1190.55, 841.89
-FOOTER_H = 22.0
-CONTENT_H = OUT_H - FOOTER_H
 
-def log(msg):
-    print(msg, flush=True)
-
-def get_dropbox():
+def dbx_client():
     required = ["DROPBOX_APP_KEY", "DROPBOX_APP_SECRET", "DROPBOX_REFRESH_TOKEN"]
-    missing = [k for k in required if not os.getenv(k)]
+    missing = [x for x in required if not os.environ.get(x)]
     if missing:
-        raise RuntimeError("Missing GitHub Actions secrets: " + ", ".join(missing))
+        raise RuntimeError("Missing Dropbox secrets: " + ", ".join(missing))
     return dropbox.Dropbox(
-        oauth2_refresh_token=os.environ["DROPBOX_REFRESH_TOKEN"],
         app_key=os.environ["DROPBOX_APP_KEY"],
         app_secret=os.environ["DROPBOX_APP_SECRET"],
-        timeout=180,
+        oauth2_refresh_token=os.environ["DROPBOX_REFRESH_TOKEN"],
     )
 
-def list_pdfs(dbx, folder):
-    entries = []
-    result = dbx.files_list_folder(folder, recursive=False)
-    entries.extend(result.entries)
+
+def list_pdf_files(dbx, folder):
+    result = dbx.files_list_folder(folder)
+    entries = list(result.entries)
     while result.has_more:
         result = dbx.files_list_folder_continue(result.cursor)
         entries.extend(result.entries)
-    files = [e for e in entries if isinstance(e, dropbox.files.FileMetadata)
-             and e.name.lower().endswith(".pdf")]
-    return sorted(files, key=lambda x: x.name.lower())
+    return [e for e in entries if isinstance(e, dropbox.files.FileMetadata)
+            and e.name.lower().endswith(".pdf")]
 
-def topic_key(meta):
-    m = re.match(r"\s*(\d+)", meta.name)
-    return (int(m.group(1)) if m else 9999, meta.name.lower())
 
-def ao_key(meta):
-    m = re.search(r"\bAO\s*([1-4])\b", meta.name, re.I)
-    return (int(m.group(1)) if m else 99, meta.name.lower())
+def topic_number(name):
+    match = re.match(r"\s*(\d+)\s*[-_. ]", name)
+    return int(match.group(1)) if match else 9999
 
-def download_pdf(dbx, meta, group):
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", meta.name)
-    dest = DOWNLOADS / group / safe
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    _, response = dbx.files_download(meta.path_lower)
-    data = response.content
-    if len(data) != meta.size:
-        raise RuntimeError(f"Size verification failed for {meta.name}: {len(data)} != {meta.size}")
-    dest.write_bytes(data)
-    # Open once now so corrupt/encrypted PDFs fail with a useful filename.
-    doc = fitz.open(dest)
-    if doc.needs_pass:
-        raise RuntimeError(f"Password-protected PDF cannot be processed: {meta.name}")
-    pages = len(doc)
-    doc.close()
-    log(f"Downloaded {meta.name} ({pages} pages)")
-    return dest
 
-def make_source_sequence(topic_files, ao_files, dbx):
-    sources = []
-    for idx, meta in enumerate(sorted(topic_files, key=topic_key), 1):
-        path = download_pdf(dbx, meta, "topics")
-        sources.append({"path": str(path), "title": meta.name, "kind": "TOPIC", "order": idx})
-    for idx, meta in enumerate(sorted(ao_files, key=ao_key), 1):
-        path = download_pdf(dbx, meta, "ao")
-        sources.append({"path": str(path), "title": meta.name, "kind": "AO", "order": idx})
-    return sources
+def download_sources(dbx, workdir: Path):
+    topics = list_pdf_files(dbx, TOPIC_FOLDER)
+    aos = list_pdf_files(dbx, AO_FOLDER)
+    topics.sort(key=lambda x: (topic_number(x.name), x.name.lower()))
+    aos.sort(key=lambda x: x.name.lower())
 
-def collect_pages(sources):
-    pages = []
-    bookmarks = []
-    page_cursor = 0
-    for src in sources:
-        doc = fitz.open(src["path"])
-        bookmarks.append((src["title"], page_cursor + 1))
-        for i in range(len(doc)):
-            pages.append((src["path"], i))
-        page_cursor += len(doc)
-        doc.close()
-    return pages, bookmarks
+    if len(topics) != EXPECTED_TOPICS:
+        raise RuntimeError(f"Expected {EXPECTED_TOPICS} topic PDFs, found {len(topics)}.")
+    if len(aos) != EXPECTED_AO:
+        raise RuntimeError(f"Expected {EXPECTED_AO} AO PDFs, found {len(aos)}.")
 
-def page_groups(total, target):
-    """Make exactly target groups where possible, using 2- and 3-up pages.
-    Triple groups are spread through the book rather than concentrated at front.
-    """
-    if total <= 0:
-        raise RuntimeError("No source pages were found.")
-    if total <= target:
-        sizes = [1] * total
-        return sizes
-    if total > 3 * target:
+    ordered = topics + aos
+    local_files = []
+    for item in ordered:
+        path = workdir / item.name
+        metadata, response = dbx.files_download(item.path_lower)
+        path.write_bytes(response.content)
+        if path.stat().st_size != metadata.size:
+            raise RuntimeError(f"Download size verification failed: {item.name}")
+        local_files.append((item.name, path))
+    return local_files
+
+
+def make_groups(total_pages: int, target_pages: int):
+    if target_pages <= 0 or target_pages > total_pages:
+        raise ValueError("Target pages must be positive and no greater than source pages.")
+    if total_pages > target_pages * 3:
         raise RuntimeError(
-            f"{total} source pages cannot fit within {target} output pages "
-            "even at three source pages per page. No content was discarded."
+            f"{total_pages} source pages cannot fit into {target_pages} output pages "
+            "using at most 3 source pages per output page."
         )
-    if total < 2 * target:
-        # Use a mix of 1-up and 2-up to stay under the cap and preserve legibility.
-        doubles = total - target
-        singles = target - doubles
-        sizes = []
-        acc = 0
-        for _ in range(target):
-            acc += doubles
-            if acc >= target:
-                sizes.append(2); acc -= target
-            else:
-                sizes.append(1)
-        return sizes
-    triples = total - 2 * target
-    doubles = target - triples
-    sizes = []
-    acc = 0
-    for _ in range(target):
-        acc += triples
-        if acc >= target:
-            sizes.append(3); acc -= target
-        else:
-            sizes.append(2)
-    assert sum(sizes) == total and len(sizes) == target
-    return sizes
-
-def place_source_page(out_page, src_doc, src_index, rect):
-    # show_pdf_page retains vector text and drawings (unlike raster screenshots).
-    source_page = src_doc[src_index]
-    box = fitz.Rect(rect)
-    out_page.show_pdf_page(box, src_doc, src_index, keep_proportion=True, overlay=True)
-
-def build_book(pages, bookmarks, output_path, target):
-    groups = page_groups(len(pages), target)
-    out = fitz.open()
-    cache = {}
-    source_starts = []
-    cursor = 0
-    for out_idx, count in enumerate(groups):
-        page = out.new_page(width=OUT_W, height=OUT_H)
-        col_w = OUT_W / count
-        for col in range(count):
-            path, src_index = pages[cursor]
-            if path not in cache:
-                cache[path] = fitz.open(path)
-            rect = fitz.Rect(col * col_w + 5, 5, (col + 1) * col_w - 5, CONTENT_H - 4)
-            place_source_page(page, cache[path], src_index, rect)
-            cursor += 1
-        # unobtrusive pagination in the footer
-        page.insert_text(
-            fitz.Point(OUT_W / 2 - 16, OUT_H - 7),
-            f"{out_idx + 1} / {len(groups)}",
-            fontsize=8,
-            fontname="helv",
-            color=(0.25, 0.25, 0.25),
-        )
-    toc = []
-    output_page = 1
-    source_cursor = 0
-    for title, source_page_number in bookmarks:
-        # Find the output page containing the first source page of this section.
-        while output_page <= len(groups) and source_cursor + groups[output_page - 1] < source_page_number:
-            source_cursor += groups[output_page - 1]
-            output_page += 1
-        toc.append([1, title, min(output_page, len(groups))])
-    out.set_toc(toc)
-    out.set_metadata({
-        "title": "SmartNote Uganda - Complete Physics Scenarios",
-        "author": "SmartNote Uganda",
-        "subject": "Physics topical and standard scenarios",
-        "keywords": "Uganda, Physics, topical scenarios, AO1, AO2, AO3, AO4",
-        "creator": "SmartNote Batch Formatter",
-    })
-    out.save(output_path, garbage=4, deflate=True, clean=True)
-    out.close()
-    for doc in cache.values():
-        doc.close()
+    # Use 2-up pages wherever possible and 3-up only as required.
+    three_count = total_pages - 2 * target_pages
+    if three_count < 0:
+        # If there are fewer than 2*target pages, use some single-page output pages.
+        one_count = 2 * target_pages - total_pages
+        groups = [1] * one_count + [2] * (target_pages - one_count)
+    else:
+        groups = [2] * (target_pages - three_count) + [3] * three_count
+    if len(groups) != target_pages or sum(groups) != total_pages:
+        raise RuntimeError("Internal page grouping check failed.")
     return groups
 
-def main():
-    if TARGET_PAGES < 1:
-        raise RuntimeError("TARGET_PAGES must be a positive integer.")
-    ROOT.mkdir(exist_ok=True)
-    DOWNLOADS.mkdir(exist_ok=True)
-    dbx = get_dropbox()
-    topics = list_pdfs(dbx, TOPIC_FOLDER)
-    aos = list_pdfs(dbx, AO_FOLDER)
-    if len(topics) != 33 or len(aos) != 4:
-        raise RuntimeError(
-            f"Expected 33 topic PDFs and 4 AO PDFs; found {len(topics)} topics "
-            f"and {len(aos)} AO PDFs. Check the Dropbox folders; no book was produced."
-        )
-    log("Downloading all 37 source PDFs...")
-    sources = make_source_sequence(topics, aos, dbx)
-    pages, bookmarks = collect_pages(sources)
-    groups = page_groups(len(pages), TARGET_PAGES)
-    out_path = ROOT / OUTPUT_NAME
-    log(f"Combining {len(pages)} source pages into {len(groups)} A3 landscape pages...")
-    build_book(pages, bookmarks, out_path, TARGET_PAGES)
+
+def place_page(out_page, src_doc, src_page_index, slot, slots):
+    # slots are normalized rectangles in the A4 portrait output page.
+    x0, y0, x1, y1 = slots[slot]
+    rect = fitz.Rect(x0 * A4_W, y0 * A4_H, x1 * A4_W, y1 * A4_H)
+    out_page.show_pdf_page(rect, src_doc, src_page_index, keep_proportion=True)
+
+
+def slots_for_count(count):
+    if count == 1:
+        return [(0.035, 0.025, 0.965, 0.975)]
+    if count == 2:
+        # Two original portrait pages side-by-side on one portrait A4 sheet.
+        return [
+            (0.015, 0.18, 0.495, 0.82),
+            (0.505, 0.18, 0.985, 0.82),
+        ]
+    if count == 3:
+        # Three portrait pages side-by-side; compactest pages will be smaller.
+        return [
+            (0.008, 0.31, 0.333, 0.69),
+            (0.337, 0.31, 0.663, 0.69),
+            (0.667, 0.31, 0.992, 0.69),
+        ]
+    raise ValueError("Unsupported slot count")
+
+
+def build_book(local_files, target_pages, output_path, report_path):
+    source_docs = []
+    source_info = []
+    total_pages = 0
+    for name, path in local_files:
+        doc = fitz.open(path)
+        if doc.is_encrypted:
+            raise RuntimeError(f"Encrypted PDF cannot be processed: {name}")
+        source_docs.append(doc)
+        source_info.append({"name": name, "pages": doc.page_count, "start": total_pages})
+        total_pages += doc.page_count
+
+    groups = make_groups(total_pages, target_pages)
+    out = fitz.open()
+    toc = []
+    source_cursor = 0
+    group_cursor = 0
+
+    for output_index, group_size in enumerate(groups):
+        page = out.new_page(width=A4_W, height=A4_H)
+        slots = slots_for_count(group_size)
+        for slot_index in range(group_size):
+            absolute_index = source_cursor + slot_index
+            running = 0
+            found = False
+            for doc in source_docs:
+                if absolute_index < running + doc.page_count:
+                    place_page(page, doc, absolute_index - running, slot_index, slots)
+                    found = True
+                    break
+                running += doc.page_count
+            if not found:
+                raise RuntimeError("Source page mapping failed.")
+        source_cursor += group_size
+        group_cursor += 1
+
+    # Add one bookmark per source document, pointing to the output page containing its first page.
+    for info in source_info:
+        src_start = info["start"]
+        consumed = 0
+        output_page = 1
+        for group_size in groups:
+            if src_start < consumed + group_size:
+                break
+            consumed += group_size
+            output_page += 1
+        toc.append([1, info["name"], min(output_page, len(groups))])
+    out.set_toc(toc)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    out.save(output_path, garbage=4, deflate=True)
+    out.close()
+    for doc in source_docs:
+        doc.close()
+
     report = {
-        "source_files": len(sources),
-        "topic_files": len(topics),
-        "ao_files": len(aos),
-        "source_pages": len(pages),
-        "output_pages": len(groups),
-        "maximum_pages": TARGET_PAGES,
-        "layout": "A3 landscape; 2-up/3-up vector PDF placement",
-        "group_sizes": dict(Counter(groups)),
-        "output_file": OUTPUT_NAME,
+        "output_file": output_path.name,
+        "paper_size": "A4",
+        "orientation": "Portrait",
+        "target_output_pages": target_pages,
+        "actual_output_pages": len(groups),
+        "source_pages": total_pages,
+        "source_documents": source_info,
+        "layout": "2-up and 3-up, with source pages kept portrait",
+        "content_reflowed": False,
+        "empty_headings_removed": False,
+        "warning": (
+            "To meet the page target, 2 or 3 original pages are reduced onto each A4 "
+            "portrait page. Text and diagrams are not reflowed. Review legibility before printing."
+        ),
+        "two_up_pages": groups.count(2),
+        "three_up_pages": groups.count(3),
+        "single_up_pages": groups.count(1),
     }
-    (ROOT / "production_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    log(json.dumps(report, indent=2))
-    log(f"SUCCESS: {out_path}")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target-pages", type=int, default=int(os.getenv("TARGET_PAGES", "320")))
+    parser.add_argument("--output-name", default=os.getenv(
+        "OUTPUT_NAME", "SmartNote_Uganda_Physics_Complete_Book_A4_Portrait.pdf"))
+    args = parser.parse_args()
+
+    workdir = Path("work/source")
+    output_dir = Path("output")
+    workdir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    print("Connecting to Dropbox and downloading the 37 source PDFs...")
+    dbx = dbx_client()
+    local_files = download_sources(dbx, workdir)
+    report = build_book(
+        local_files,
+        args.target_pages,
+        output_dir / args.output_name,
+        output_dir / "production_report.json",
+    )
+    print(json.dumps(report, indent=2))
+    print(f"Created: output/{args.output_name}")
+
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        log(f"ERROR: {exc}")
+        print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)

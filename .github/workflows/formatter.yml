@@ -1,30 +1,30 @@
-name: SmartNote Physics Book Formatter
+name: SmartNote A4 Portrait Physics Formatter
 
 on:
   workflow_dispatch:
     inputs:
       target_pages:
-        description: "Maximum number of pages in the final book"
+        description: "Maximum output pages (use 320)"
         required: true
         default: "320"
         type: string
       output_name:
-        description: "Final PDF filename"
+        description: "Output PDF filename"
         required: true
-        default: "SmartNote_Uganda_Physics_Complete_Book.pdf"
+        default: "SmartNote_Uganda_Physics_Complete_Book_A4_Portrait.pdf"
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: smartnote-physics-production
+  group: smartnote-a4-portrait-formatter
   cancel-in-progress: false
 
 jobs:
-  format:
+  format-book:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -39,23 +39,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Build complete Physics book
+      - name: Build A4 portrait book
         env:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
           DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
-          DROPBOX_TOPIC_FOLDER: "/Physics/UNIFIED PHYSICS"
-          DROPBOX_AO_FOLDER: "/Physics/STANDARD SCENARIOS"
           TARGET_PAGES: ${{ inputs.target_pages }}
           OUTPUT_NAME: ${{ inputs.output_name }}
-        run: python formatter.py
+        run: |
+          python formatter.py --target-pages "$TARGET_PAGES" --output-name "$OUTPUT_NAME"
 
-      - name: Upload finished book
+      - name: Upload final PDF and report
         uses: actions/upload-artifact@v4
         with:
-          name: smartnote-physics-final-book
+          name: smartnote-physics-a4-portrait-final
           path: |
-            output/*.pdf
+            output/${{ inputs.output_name }}
             output/production_report.json
           if-no-files-found: error
           retention-days: 30
