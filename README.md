@@ -1,40 +1,29 @@
-# SmartNote Integrated DOCX and 320-page Formatter
+# SmartNote Uganda — continuous-reflow 320-page formatter
 
-This GitHub Actions workflow downloads the 33 numbered Physics topic PDFs and four AO scenario PDFs from Dropbox, creates editable DOCX files, applies compact A4 portrait formatting, merges them in order, exports a PDF, validates the result, and uploads outputs to Dropbox.
+This revision addresses the large unused page areas visible in the previous output. The previous converter preserved each source PDF page as a page-shaped layout. This version extracts text and image blocks and lets the content flow continuously in Word; it does not insert a forced page break after every source PDF page.
 
-## Fixed production rules
+## Workflow
 
-- Final page size: A4 portrait.
-- Maximum page count: 320 pages (the workflow input defaults to 320).
-- Topic PDFs: 01–33, sorted by their leading topic number.
-- Scenario PDFs: AO1–AO4, sorted in AO order.
-- Original source PDFs are never edited or deleted.
-- The workflow does not remove educational content to force the page count.
-- If the combined PDF exceeds 320 pages, the run reports failure and retains the produced files/report as an artifact where possible.
+- Downloads the 33 numbered topic PDFs and four AO scenario PDFs from Dropbox.
+- Runs OCRmyPDF with `--skip-text` so pages without an existing text layer can receive OCR.
+- Rebuilds editable DOCX files from text and image blocks in reading order. Extractable inline figures are retained; full-page scan backgrounds are not reinserted as giant images because OCR text is extracted separately.
+- Merges all 37 documents in topic/AO order.
+- Automatically tries a compactness ladder (9 pt, 8.5 pt, 8 pt, then 7.5 pt) with progressively smaller vertical margins, exporting and checking each candidate.
+- Stops when it reaches 320 pages or when all safe formatting passes have been tried. It retains the best valid A4 portrait result and uploads a production report.
+- Never intentionally deletes questions, explanations, calculations, or other educational text to meet the page target.
 
-## Dropbox folders
+## Dropbox locations
 
-Input:
-- `/Physics/UNIFIED PHYSICS`
-- `/Physics/STANDARD SCENARIOS`
+Inputs: `/Physics/UNIFIED PHYSICS` and `/Physics/STANDARD SCENARIOS`.
 
-Output:
-- `/Physics/EDITABLE DOCX` — individual DOCX files, combined DOCX and production report.
-- `/Physics/` — final PDF.
+Outputs: `/Physics/EDITABLE DOCX` and final PDF in `/Physics/`.
 
-## GitHub secrets required
+## Required GitHub secrets
 
-The repository must already contain:
-- `DROPBOX_APP_KEY`
-- `DROPBOX_APP_SECRET`
-- `DROPBOX_REFRESH_TOKEN`
+`DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN`.
 
-## Run
+## Important review requirement
 
-Open the repository on GitHub, select **Actions**, choose **SmartNote Integrated DOCX and 320-page Formatter**, then **Run workflow**. Leave the page limit at `320` unless you intentionally want a different limit.
+Reflow fixes wasted vertical space but can change reading order in multi-column pages and complex tables. OCR may misread equations and symbols. Extractable image blocks are preserved, but full-page scanned backgrounds are not duplicated in the reflowed document; check scanned diagrams and figures carefully. The final output must be proofread before publication.
 
-## Important quality warning
-
-PDF-to-DOCX conversion is imperfect. OCR and conversion can misread equations, subscripts, symbols, tables, diagrams, and reading order. The workflow uses OCRmyPDF with `--skip-text`, which attempts OCR on pages without a text layer while preserving pages that already have text. This is not a guarantee of perfect recognition. Review the generated DOCX files and final PDF before publishing.
-
-The formatter changes layout and typography; it does not intentionally summarize, rewrite, or delete source educational content. If 320 pages cannot be reached without content loss, it reports that the limit was exceeded rather than silently dropping material.
+A 320-page maximum is the target, not a promise that all 37 PDFs can fit at readable sizes. If the best candidate remains above 320 pages, the workflow reports the actual count and does not silently remove content.
