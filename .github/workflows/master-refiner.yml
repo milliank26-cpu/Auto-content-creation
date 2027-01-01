@@ -1,0 +1,59 @@
+name: SmartNote Build 02 Master Scenario Refiner
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Scenarios to process in this run (pilot: 10; later: 25–40)"
+        required: true
+        default: "10"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: smartnote-build02-master-refiner
+  cancel-in-progress: false
+
+jobs:
+  refine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+      DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+      DROPBOX_REFRESH_TOKEN: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GH_AUTOPILOT_TOKEN: ${{ secrets.GH_AUTOPILOT_TOKEN }}
+      SOURCE_FILE: "/MILLENIAL A LEVEL PHYSICS SCENARIO BANK.docx"
+      OUTPUT_FILE: "/SmartNote UG/Scenario Refiner Output/SmartNote_Physics_Scenario_Bank_REFINED.docx"
+      REPORT_FILE: "/SmartNote UG/Scenario Refiner Output/Build02_QA_Report.json"
+      GEMINI_MODEL: "gemini-2.5-flash"
+      MAX_SCENARIOS_PER_RUN: ${{ inputs.batch_size || '10' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: mkdir -p state output
+      - name: Run Build 02
+        run: python master_refiner.py
+      - name: Save processing register
+        if: always()
+        run: |
+          git config user.name "SmartNote Build 02"
+          git config user.email "actions-bot@users.noreply.github.com"
+          git add state/
+          git diff --cached --quiet || (git commit -m "Save Build 02 scenario checkpoints" && git push origin main)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smartnote-build02-${{ github.run_id }}
+          path: output/
+          if-no-files-found: ignore
+          retention-days: 30
